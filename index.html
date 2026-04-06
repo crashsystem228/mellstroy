@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Накорми Меллстроя 🍩</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Отключаем выделение текста и скроллинг страницы для удобного управления */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #0f0c29;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none; /* Запрет свайпов браузера */
+            user-select: none;
+        }
+        #gameCanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        /* Анимация пульсации для кнопок */
+        @keyframes pulse-btn {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+        .pulse-btn {
+            animation: pulse-btn 2s infinite;
+        }
+    </style>
+</head>
+<body class="bg-gray-900">
+
+    <!-- Игровой холст -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Игровой интерфейс (Счет и Жизни) -->
+    <div id="hud" class="absolute top-0 left-0 w-full p-4 flex justify-between items-start pointer-events-none hidden z-10">
+        <div class="bg-black/50 backdrop-blur-md px-6 py-3 rounded-2xl border border-purple-500/30 shadow-lg">
+            <div class="text-gray-300 text-sm font-bold uppercase tracking-wider">Счет</div>
+            <div id="scoreDisplay" class="text-3xl font-black text-yellow-400 drop-shadow-[0_0_8px_rgba(250,204,21,0.6)]">0</div>
+        </div>
+        <div class="bg-black/50 backdrop-blur-md px-6 py-3 rounded-2xl border border-red-500/30 shadow-lg text-right">
+            <div class="text-gray-300 text-sm font-bold uppercase tracking-wider">Жизни</div>
+            <div id="livesDisplay" class="text-3xl font-black text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)]">❤️❤️❤️</div>
+        </div>
+    </div>
+
+    <!-- Главное меню -->
+    <div id="startScreen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/80 backdrop-blur-sm z-20 transition-opacity duration-300">
+        <div class="bg-gray-900/90 p-8 rounded-3xl border border-purple-500/50 shadow-[0_0_30px_rgba(168,85,247,0.3)] text-center max-w-md w-[90%]">
+            <div class="text-6xl mb-4">🍩😮🍩</div>
+            <h1 class="text-4xl md:text-5xl font-black mb-2 text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-yellow-600 uppercase tracking-tight">Накорми<br>Меллстроя!</h1>
+            <p class="text-gray-300 mb-8 text-lg">Лови пончики прямо в рот! Двигай персонажем с помощью мыши или пальца. Остерегайся падения пончиков мимо.</p>
+            <button id="startBtn" class="pulse-btn w-full py-4 bg-gradient-to-r from-green-500 to-emerald-600 hover:from-green-400 hover:to-emerald-500 text-white font-bold rounded-2xl text-2xl shadow-[0_0_20px_rgba(16,185,129,0.4)] transition-all">
+                ИГРАТЬ
+            </button>
+        </div>
+    </div>
+
+    <!-- Экран окончания игры -->
+    <div id="gameOverScreen" class="absolute inset-0 flex flex-col items-center justify-center bg-black/90 backdrop-blur-md z-20 hidden opacity-0 transition-opacity duration-300">
+        <div class="text-center">
+            <div class="text-7xl mb-4">💸😭💸</div>
+            <h2 class="text-5xl font-black mb-2 text-red-500 drop-shadow-[0_0_10px_rgba(239,68,68,0.8)]">БАНКРОТ!</h2>
+            <p class="text-2xl text-gray-300 mb-2">Ты пропустил слишком много пончиков.</p>
+            <p class="text-3xl font-bold text-yellow-400 mb-8">Итоговый счет: <span id="finalScore">0</span></p>
+            <button id="restartBtn" class="pulse-btn px-10 py-4 bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white font-bold rounded-2xl text-2xl shadow-[0_0_20px_rgba(147,51,234,0.5)] transition-all">
+                ПОПРОБОВАТЬ СНОВА
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Получаем элементы DOM
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const hud = document.getElementById('hud');
+        
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+        
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const livesDisplay = document.getElementById('livesDisplay');
+        const finalScore = document.getElementById('finalScore');
+
+        // Игровые переменные
+        let isPlaying = false;
+        let animationId;
+        let score = 0;
+        let lives = 3;
+        
+        // Массивы для объектов
+        let donuts = [];
+        let floatingTexts = [];
+        let particles = [];
+
+        // Переменные сложности
+        let frameCount = 0;
+        let spawnRate = 60; // Каждые 60 кадров появляется пончик
+        let baseDonutSpeed = 3;
+
+        // Игрок (Меллстрой)
+        const player = {
+            x: 0,
+            y: 0,
+            targetX: 0,
+            radius: 50,
+            mouthOpen: false
+        };
+
+        // Настройка размера холста
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            // Если игра не начата, ставим игрока в центр
+            if (!isPlaying) {
+                player.x = canvas.width / 2;
+                player.targetX = canvas.width / 2;
+            }
+            // Позиция Y фиксирована внизу экрана
+            player.y = canvas.height - 100;
+        }
+
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Управление мышью и касаниями
+        function updateTargetX(clientX) {
+            if (!isPlaying) return;
+            // Ограничиваем движение краями экрана
+            player.targetX = Math.max(player.radius, Math.min(canvas.width - player.radius, clientX));
+        }
+
+        canvas.addEventListener('mousemove', (e) => {
+            updateTargetX(e.clientX);
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            // Предотвращаем скроллинг
+            e.preventDefault(); 
+            updateTargetX(e.touches[0].clientX);
+        }, { passive: false });
+
+        canvas.addEventListener('touchstart', (e) => {
+            updateTargetX(e.touches[0].clientX);
+        }, { passive: true });
+
+        // Рисование персонажа (Карикатура Меллстроя)
+        function drawPlayer() {
+            const px = player.x;
+            const py = player.y;
+
+            // Свечение сзади
+            const glow = ctx.createRadialGradient(px, py, player.radius, px, py, player.radius * 2);
+            glow.addColorStop(0, 'rgba(168, 85, 247, 0.2)');
+            glow.addColorStop(1, 'rgba(168, 85, 247, 0)');
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(px, py, player.radius * 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Лицо (Кожа)
+            ctx.fillStyle = '#ffcda2';
+            ctx.beginPath();
+            ctx.arc(px, py, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Волосы
+            ctx.fillStyle = '#4a2511';
+            ctx.beginPath();
+            ctx.arc(px, py - 10, player.radius - 2, Math.PI, 0);
+            ctx.fill();
+            // Чубчик
+            ctx.beginPath();
+            ctx.moveTo(px - 15, py - player.radius + 10);
+            ctx.lineTo(px + 10, py - player.radius - 10);
+            ctx.lineTo(px + 20, py - player.radius + 15);
+            ctx.fill();
+
+            // Очки (крутые)
+            ctx.fillStyle = '#111';
+            const glassesWidth = 35;
+            const glassesHeight = 15;
+            // Левая линза
+            ctx.fillRect(px - 40, py - 15, glassesWidth, glassesHeight);
+            // Правая линза
+            ctx.fillRect(px + 5, py - 15, glassesWidth, glassesHeight);
+            // Переносица
+            ctx.fillRect(px - 5, py - 10, 10, 5);
+
+            // Блики на очках
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.fillRect(px - 35, py - 15, 10, 15);
+            ctx.fillRect(px + 10, py - 15, 10, 15);
+
+            // Рот
+            if (player.mouthOpen) {
+                // Открытый рот
+                ctx.fillStyle = '#4a0e0e'; // Тёмно-красный
+                ctx.beginPath();
+                ctx.arc(px, py + 25, 20, 0, Math.PI, false);
+                ctx.fill();
+                // Язык
+                ctx.fillStyle = '#ff6b6b';
+                ctx.beginPath();
+                ctx.arc(px, py + 35, 10, 0, Math.PI, false);
+                ctx.fill();
+            } else {
+                // Закрытый рот (Усмешка)
+                ctx.strokeStyle = '#2d1406';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(px - 15, py + 25);
+                ctx.quadraticCurveTo(px, py + 30, px + 15, py + 25);
+                ctx.stroke();
+            }
+        }
+
+        // Рисование фона (градиент и неоновая сетка)
+        function drawBackground() {
+            // Заливка градиентом
+            const bgGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            bgGradient.addColorStop(0, '#0f0c29');
+            bgGradient.addColorStop(0.5, '#302b63');
+            bgGradient.addColorStop(1, '#24243e');
+            ctx.fillStyle = bgGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Рисуем падающие частицы на фоне (эффект скорости/казино)
+            particles.forEach((p, index) => {
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.alpha;
+                ctx.fillRect(p.x, p.y, p.size, p.size);
+                ctx.globalAlpha = 1;
+                
+                p.y += p.speed;
+                if (p.y > canvas.height) {
+                    particles[index] = createBackgroundParticle();
+                }
+            });
+        }
+
+        function createBackgroundParticle() {
+            const colors = ['#a855f7', '#facc15', '#ef4444', '#10b981'];
+            return {
+                x: Math.random() * canvas.width,
+                y: Math.random() * -canvas.height, // спавн за экраном
+                size: Math.random() * 3 + 1,
+                speed: Math.random() * 2 + 0.5,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                alpha: Math.random() * 0.5 + 0.1
+            };
+        }
+
+        function initParticles() {
+            particles = [];
+            for (let i = 0; i < 50; i++) {
+                let p = createBackgroundParticle();
+                p.y = Math.random() * canvas.height; // Разбрасываем по экрану при старте
+                particles.push(p);
+            }
+        }
+
+        // Главный игровой цикл
+        function gameLoop() {
+            if (!isPlaying) return;
+
+            // 1. Очистка и фон
+            drawBackground();
+
+            // 2. Логика спавна пончиков
+            frameCount++;
+            if (frameCount % spawnRate === 0) {
+                // Спавним новый пончик
+                donuts.push({
+                    x: Math.random() * (canvas.width - 60) + 30,
+                    y: -40,
+                    radius: 30,
+                    speed: baseDonutSpeed + Math.random() * 2, // Небольшая случайность скорости
+                    rotation: 0,
+                    rotationSpeed: (Math.random() - 0.5) * 0.1
+                });
+            }
+
+            // Усложнение игры с течением времени
+            baseDonutSpeed = 3 + (score / 150);
+            spawnRate = Math.max(20, 60 - Math.floor(score / 50));
+
+            // 3. Обновление и отрисовка игрока
+            // Плавное движение (Lerp)
+            player.x += (player.targetX - player.x) * 0.15;
+            
+            // Проверка, есть ли пончики близко (чтобы открыть рот)
+            player.mouthOpen = false;
+            for (let donut of donuts) {
+                const dy = donut.y - player.y;
+                const dx = donut.x - player.x;
+                const distance = Math.sqrt(dx*dx + dy*dy);
+                // Если пончик летит прямо в лицо
+                if (distance < player.radius * 2.5 && dy < 0) {
+                    player.mouthOpen = true;
+                    break;
+                }
+            }
+
+            drawPlayer();
+
+            // 4. Логика пончиков
+            ctx.font = '40px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            for (let i = donuts.length - 1; i >= 0; i--) {
+                let d = donuts[i];
+                d.y += d.speed;
+                d.rotation += d.rotationSpeed;
+
+                // Отрисовка пончика с вращением
+                ctx.save();
+                ctx.translate(d.x, d.y);
+                ctx.rotate(d.rotation);
+                ctx.fillText('🍩', 0, 0);
+                ctx.restore();
+
+                // Проверка коллизий (съел пончик)
+                const dx = d.x - player.x;
+                const dy = d.y - (player.y + 20); // Центр рта немного ниже центра лица
+                const distance = Math.sqrt(dx*dx + dy*dy);
+
+                if (distance < player.radius + d.radius - 15) {
+                    // Пончик пойман!
+                    score += 10;
+                    scoreDisplay.innerText = score;
+                    
+                    // Эффект очков
+                    floatingTexts.push({
+                        x: player.x,
+                        y: player.y - 30,
+                        text: '+10',
+                        alpha: 1,
+                        color: '#4ade80' // Зеленый
+                    });
+
+                    // Эффект увеличения счета
+                    scoreDisplay.style.transform = 'scale(1.5)';
+                    setTimeout(() => scoreDisplay.style.transform = 'scale(1)', 150);
+
+                    donuts.splice(i, 1);
+                    continue;
+                }
+
+                // Проверка на промах (упал вниз)
+                if (d.y > canvas.height + 40) {
+                    lives--;
+                    updateLivesDisplay();
+                    
+                    // Эффект потери жизни
+                    floatingTexts.push({
+                        x: d.x,
+                        y: canvas.height - 30,
+                        text: 'МИМО!',
+                        alpha: 1,
+                        color: '#ef4444' // Красный
+                    });
+
+                    donuts.splice(i, 1);
+
+                    if (lives <= 0) {
+                        endGame();
+                        return; // Останавливаем цикл на этом кадре
+                    }
+                }
+            }
+
+            // 5. Отрисовка всплывающих текстов (эффекты)
+            for (let i = floatingTexts.length - 1; i >= 0; i--) {
+                let ft = floatingTexts[i];
+                ft.y -= 1.5; // Поднимается вверх
+                ft.alpha -= 0.02; // Исчезает
+
+                if (ft.alpha <= 0) {
+                    floatingTexts.splice(i, 1);
+                    continue;
+                }
+
+                ctx.fillStyle = ft.color;
+                ctx.globalAlpha = ft.alpha;
+                ctx.font = 'bold 28px sans-serif';
+                ctx.fillText(ft.text, ft.x, ft.y);
+                
+                // Обводка для читаемости
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 1;
+                ctx.strokeText(ft.text, ft.x, ft.y);
+                
+                ctx.globalAlpha = 1;
+            }
+
+            // Запрашиваем следующий кадр
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        function updateLivesDisplay() {
+            let hearts = '';
+            for (let i = 0; i < lives; i++) hearts += '❤️';
+            for (let i = lives; i < 3; i++) hearts += '🖤';
+            livesDisplay.innerText = hearts;
+            
+            // Анимация потери жизни
+            livesDisplay.style.transform = 'scale(1.2) rotate(5deg)';
+            setTimeout(() => livesDisplay.style.transform = 'scale(1) rotate(0deg)', 200);
+        }
+
+        // Запуск игры
+        function startGame() {
+            // Сброс переменных
+            score = 0;
+            lives = 3;
+            frameCount = 0;
+            baseDonutSpeed = 3;
+            spawnRate = 60;
+            donuts = [];
+            floatingTexts = [];
+            
+            player.x = canvas.width / 2;
+            player.targetX = canvas.width / 2;
+
+            scoreDisplay.innerText = score;
+            updateLivesDisplay();
+            
+            initParticles();
+
+            // Скрытие UI меню
+            startScreen.style.opacity = '0';
+            gameOverScreen.style.opacity = '0';
+            setTimeout(() => {
+                startScreen.classList.add('hidden');
+                gameOverScreen.classList.add('hidden');
+                hud.classList.remove('hidden');
+                
+                isPlaying = true;
+                gameLoop();
+            }, 300);
+        }
+
+        // Конец игры
+        function endGame() {
+            isPlaying = false;
+            cancelAnimationFrame(animationId);
+            
+            finalScore.innerText = score;
+            
+            hud.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+            // Маленькая задержка для плавного появления
+            setTimeout(() => {
+                gameOverScreen.style.opacity = '1';
+            }, 10);
+        }
+
+        // Обработчики кнопок
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Рисуем фон для главного экрана до старта
+        initParticles();
+        setInterval(() => {
+            if (!isPlaying) {
+                drawBackground();
+                drawPlayer();
+            }
+        }, 1000 / 60);
+
+    </script>
+</body>
+</html>
+
